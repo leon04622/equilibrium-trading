@@ -311,7 +311,7 @@ export function ApexSovereign({
       price: 0,
       color: HL_ENTRY_FAINT,
       lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
+      lineStyle: LineStyle.Dotted,
       lineVisible: false,
       axisLabelVisible: false,
       title: "",
@@ -640,7 +640,7 @@ export function ApexSovereign({
     entryPl?.applyOptions({
       price: entry,
       lineVisible: true,
-      lineStyle: LineStyle.Dashed,
+      lineStyle: LineStyle.Dotted,
       lineWidth: 1,
       color: HL_ENTRY_FAINT,
       axisLabelVisible: false,

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { overlayHeadline, selectBestSignal, type OverlayPatternSignal } from "./pattern-signal-rank";
+import {
+  overlayHeadline,
+  overlayStatusPresentation,
+  selectBestSignal,
+  type OverlayPatternSignal,
+} from "./pattern-signal-rank";
 
 function sig(partial: Partial<OverlayPatternSignal>): OverlayPatternSignal {
   return {
@@ -104,5 +109,11 @@ describe("overlay ranking vs Crypto Lifer", () => {
     );
     expect(picked?.patternName).toBe("Bull Flag");
     expect(overlayHeadline(picked!)).toBe("Bullish Pattern");
+  });
+
+  it("labels forming overlay as awaiting close, not a second pattern", () => {
+    expect(overlayStatusPresentation("forming", true).label).toBe("Awaiting close");
+    expect(overlayStatusPresentation("breakout_watch", true).label).toBe("Awaiting close");
+    expect(overlayStatusPresentation("developed", true).label).toBe("Developed");
   });
 });

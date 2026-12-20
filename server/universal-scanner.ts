@@ -119,6 +119,14 @@ export interface EducationalPatternSignal {
   apexEngineNote?: string;
   apexScanState?: "no_pattern" | "ranging" | "bull_flag" | "bear_flag";
   apexTier?: "high_probability_trend_aligned" | "standard" | "no_pattern_apex";
+  entryPrice?: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  breakoutLevel?: number;
+  overlayGeometry?: {
+    upper: { t: number; price: number }[];
+    lower: { t: number; price: number }[];
+  };
 }
 
 export function inferMarketBias(candles: HyperliquidCandle[]): { bias: MarketBias; label: string } {
@@ -342,6 +350,11 @@ function buildEducationalSignalFromCandidate(
     apexEngineNote: apexResult.note,
     apexScanState: apexResult.scanState,
     apexTier,
+    entryPrice: best.p.entryPrice,
+    stopLoss: best.p.stopLoss,
+    takeProfit: best.p.takeProfit,
+    breakoutLevel: best.p.breakoutLevel,
+    overlayGeometry: best.p.overlayGeometry,
   };
 }
 

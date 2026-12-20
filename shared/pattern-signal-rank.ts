@@ -104,13 +104,10 @@ export function overlayStatusPresentation(
   if (!tradeable) {
     return { label: "CONTEXT", className: "bg-orange-800 text-orange-100" };
   }
-  if (status === "forming") {
-    return { label: "FORMING", className: "bg-blue-800" };
+  if (status === "forming" || status === "breakout_watch") {
+    return { label: "Awaiting close", className: "bg-blue-800" };
   }
-  if (status === "breakout_watch") {
-    return { label: "WATCH", className: "bg-amber-800 text-amber-100" };
-  }
-  return { label: "DEVELOPED", className: "bg-emerald-800" };
+  return { label: "Developed", className: "bg-emerald-800" };
 }
 
 export function liveCryptoLiferReason(

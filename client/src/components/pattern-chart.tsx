@@ -72,6 +72,14 @@ interface EducationalPatternSignal {
   volumeConfirmed?: boolean;
   marketBiasLabel?: string;
   apexTier?: "high_probability_trend_aligned" | "standard" | "no_pattern_apex";
+  entryPrice?: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  breakoutLevel?: number;
+  overlayGeometry?: {
+    upper: { t: number; price: number }[];
+    lower: { t: number; price: number }[];
+  };
 }
 
 interface PatternChartProps {
@@ -260,6 +268,8 @@ function PatternChartComponent({
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const sma21SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const sma200SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const overlayUpperRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const overlayLowerRef = useRef<ISeriesApi<"Line"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const volumeSmaSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const rsiSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -570,6 +580,30 @@ function PatternChartComponent({
     setActiveSignal(currentSignal ?? null);
   }, [signals, coin, interval]);
 
+  useEffect(() => {
+    const upper = overlayUpperRef.current;
+    const lower = overlayLowerRef.current;
+    if (!upper || !lower) return;
+    const geo = patternScanEnabled ? activeSignal?.overlayGeometry : undefined;
+    const toLine = (pts: { t: number; price: number }[] | undefined) => {
+      if (!pts?.length) return [];
+      return [...pts]
+        .map((p) => ({
+          time: ((p.t > 1e12 ? p.t / 1000 : p.t) as Time),
+          value: p.price,
+        }))
+        .filter((p) => Number.isFinite(p.value) && Number.isFinite(Number(p.time)))
+        .sort((a, b) => Number(a.time) - Number(b.time));
+    };
+    try {
+      upper.setData(toLine(geo?.upper));
+      lower.setData(toLine(geo?.lower));
+    } catch {
+      upper.setData([]);
+      lower.setData([]);
+    }
+  }, [activeSignal, patternScanEnabled, chartVersion]);
+
   const liveChartPrice = useMemo(() => {
     if (candles && candles.length > 0) {
       return parsePrice(candles[candles.length - 1]!.c);
@@ -661,6 +695,25 @@ function PatternChartComponent({
       title: "SMMA 200",
       priceLineVisible: false,
       lastValueVisible: false,
+    });
+
+    overlayUpperRef.current = mainChart.addSeries(LineSeries, {
+      color: "rgba(34, 211, 238, 0.55)",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      title: "",
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    overlayLowerRef.current = mainChart.addSeries(LineSeries, {
+      color: "rgba(34, 211, 238, 0.55)",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      title: "",
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
     });
 
     const volSeries = mainChart.addSeries(HistogramSeries, {
@@ -841,6 +894,8 @@ function PatternChartComponent({
       candleSeriesRef.current = null;
       sma21SeriesRef.current = null;
       sma200SeriesRef.current = null;
+      overlayUpperRef.current = null;
+      overlayLowerRef.current = null;
       volumeSeriesRef.current = null;
       volumeSmaSeriesRef.current = null;
       chartDataReadyRef.current = false;
@@ -1454,26 +1509,21 @@ function PatternChartComponent({
                 {activeSignal.timeframe}
               </Badge>
             </div>
+            <p className="text-[9px] text-[#8c9ab5] mb-2 leading-relaxed">
+              {activeSignal.patternStatus === "developed"
+                ? "Structure is developed — manage from the close, not a wick."
+                : "Testing the trigger — wait for a decisive close"}
+            </p>
 
-            {/* Tradeable badge */}
-              <div className={`rounded px-2 py-1 mb-2 ${activeSignal.tradeable ? "bg-green-900/50 border border-green-700/50" : "bg-orange-900/30 border border-orange-700/30"}`}>
-              <p className={`text-[10px] font-semibold ${activeSignal.tradeable ? "text-green-300" : "text-orange-300"}`}>
-                {activeSignal.tradeable
-                  ? "✓ Crypto Lifer aligned — 21/200 allows this setup"
-                  : "⚠ Not a Crypto Lifer bull/bear flag — geometry only"}
-              </p>
-              {typeof activeSignal.qualityScore === "number" && (
-                <p className="text-[9px] text-[#c5d0e0] mt-0.5">
-                  Quality {activeSignal.qualityScore}/100
-                  {activeSignal.lifecycle ? ` · ${activeSignal.lifecycle.replaceAll("_", " ")}` : ""}
-                </p>
-              )}
-            </div>
-
-            {/* MA filter reason */}
-            <p className="text-[9px] text-[#8c9ab5] mb-2 leading-relaxed">{liveSmmaReason}</p>
-
-            {/* SMMA values */}
+            <p className="text-[9px] text-[#c5d0e0] mb-1.5 leading-relaxed">
+              {displayedSma21 != null && displayedSma200 != null
+                ? displayedSma21 > displayedSma200
+                  ? "21 SMMA above 200 SMMA — bullish."
+                  : displayedSma21 < displayedSma200
+                    ? "21 SMMA below 200 SMMA — bearish."
+                    : "21 SMMA and 200 SMMA are mixed."
+                : liveSmmaReason}
+            </p>
             <div className="flex gap-3 text-[9px] mb-2">
               <span className="flex items-center gap-1">
                 <span className="w-3 h-0.5 bg-white inline-block" />
@@ -1486,17 +1536,32 @@ function PatternChartComponent({
                 <span className="font-mono text-[#e8ecf1]">{displayedSma200?.toFixed(2) ?? "N/A"}</span>
               </span>
             </div>
-            <p className="text-[8px] text-[#6b7a99] mb-2">{smmaLabel}</p>
+            <p className="text-[8px] text-[#6b7a99] mb-2">{smmaLabel} · this timeframe only</p>
 
-            {/* Educational note */}
+            {activeSignal.stopLoss != null && activeSignal.takeProfit != null && activeSignal.entryPrice != null ? (
+              <p className="text-[9px] text-[#8c9ab5] mb-2 leading-relaxed">
+                Use a stop: SL {activeSignal.stopLoss.toFixed(2)} sits one tick beyond invalidation.
+                TP {activeSignal.takeProfit.toFixed(2)} projects one pattern height from the break.
+                {(() => {
+                  const risk = Math.abs(activeSignal.entryPrice! - activeSignal.stopLoss!);
+                  const reward = Math.abs(activeSignal.takeProfit! - activeSignal.entryPrice!);
+                  if (!(risk > 0) || !(reward > 0)) return null;
+                  return ` Reward/risk ${(reward / risk).toFixed(2)}:1 before costs.`;
+                })()}
+              </p>
+            ) : (
+              <p className="text-[9px] text-[#8c9ab5] mb-2 leading-relaxed">{liveSmmaReason}</p>
+            )}
+
             <div className="border-t border-[#2a3249] pt-1.5 space-y-1.5">
-              <p className="text-[9px] text-[#6b7a99] leading-relaxed">{activeSignal.educationalNote}</p>
               {activeSignal.whatToWatch ? (
                 <p className="text-[9px] text-amber-200/90 leading-relaxed">
                   <span className="font-semibold text-amber-400">Next: </span>
                   {activeSignal.whatToWatch}
                 </p>
-              ) : null}
+              ) : (
+                <p className="text-[9px] text-[#6b7a99] leading-relaxed">{activeSignal.educationalNote}</p>
+              )}
             </div>
           </Card>
         ) : patternScanEnabled && patternsFetching && !activeSignal ? (
