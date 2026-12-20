@@ -1,6 +1,5 @@
 import { JsonRpcSigner, Wallet, getAddress } from "ethers";
-import { ExchangeClient, HttpTransport, InfoClient } from "@nktkas/hyperliquid";
-import { ApiRequestError } from "@nktkas/hyperliquid/api/exchange";
+import { HttpTransport, InfoClient } from "@nktkas/hyperliquid";
 import { signL1Action as sdkSignL1Action, PrivateKeySigner } from "@nktkas/hyperliquid/signing";
 import {
   HL_BUILDER_ADDRESS as BUILDER_ADDRESS,
@@ -28,6 +27,7 @@ function formatHlExchangeError(result: unknown): string {
 import { isUserRejectedWalletError } from "@/lib/wallet-errors";
 import { signTypedDataHyperliquid } from "@/lib/eip712-typed-data";
 import { fetchApexHlOnboardingSnapshot } from "@/lib/hyperliquid-onboarding";
+import { formatTpslExchangeError, isMissingUserOrApiWalletError } from "@/lib/tpsl-exchange-error";
 
 type HlWalletAuthStep = "ok" | "user_cancelled" | "failed";
 
@@ -229,6 +229,17 @@ export async function ensureHyperliquidTradingSession(
     }
 
     let stored = getStoredAgent(userAddress);
+    if (stored) {
+      try {
+        const snap = await fetchApexHlOnboardingSnapshot(userAddress, stored.address);
+        if (!snap.agentOnL1) {
+          clearHyperliquidAgentOnly(userAddress);
+          stored = null;
+        }
+      } catch {
+        /* Info API failure — keep the stored key and try it */
+      }
+    }
     if (!stored) {
       const agent = generateAgentKey();
       const authorized = await authorizeAgent(signer, agent.address);
@@ -1885,44 +1896,58 @@ function buildTpslModifyOrderWire(spec: TpslModifyOrderSpec, assetIndex: number,
   };
 }
 
-function isApiRequestError(e: unknown): e is InstanceType<typeof ApiRequestError> {
-  return typeof e === "object" && e !== null && (e as { name?: string }).name === "ApiRequestError";
-}
-
-/**
- * L1 `modify` via SDK: updates an existing TP/SL trigger order to a new trigger price.
- * Signs with the stored API agent key (approveAgent); `userWalletAddress` selects that agent.
- */
-export async function syncOrderToExchange(
+async function postAgentL1Action(
   userWalletAddress: string,
-  spec: TpslModifyOrderSpec,
+  action: Record<string, unknown>,
 ): Promise<{ ok: boolean; error?: string }> {
   const agent = getStoredAgent(userWalletAddress);
   if (!agent) {
     return { ok: false, error: "Trading session not ready. Approve the trading key first." };
   }
 
+  try {
+    const nonce = getUniqueNonce();
+    const signature = await signL1ActionWithAgent(agent.privateKey, action, nonce, null);
+    const response = await fetch(EXCHANGE_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, nonce, signature, vaultAddress: null }),
+    });
+    const result = await response.json();
+    if (result.status === "ok") return { ok: true };
+    const raw = formatHlExchangeError(result);
+    if (isMissingUserOrApiWalletError(raw)) {
+      clearHyperliquidAgentOnly(userWalletAddress);
+    }
+    return { ok: false, error: formatTpslExchangeError(raw) };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (isMissingUserOrApiWalletError(msg)) {
+      clearHyperliquidAgentOnly(userWalletAddress);
+    }
+    return { ok: false, error: formatTpslExchangeError(msg) };
+  }
+}
+
+/**
+ * L1 `modify` with the same agent signing path as place/cancel (not ExchangeClient + ethers.Wallet).
+ */
+export async function syncOrderToExchange(
+  userWalletAddress: string,
+  spec: TpslModifyOrderSpec,
+): Promise<{ ok: boolean; error?: string }> {
   const assetIndex = await getAssetIndex(spec.coin);
   if (assetIndex === null) {
     return { ok: false, error: `Unknown asset: ${spec.coin}` };
   }
 
   const szDecimals = getAssetMeta(spec.coin).szDecimals;
-  const order = buildTpslModifyOrderWire(spec, assetIndex, szDecimals);
-
-  try {
-    const transport = new HttpTransport({ isTestnet: false });
-    const wallet = new Wallet(agent.privateKey);
-    const client = new ExchangeClient({ transport, wallet });
-    const data = await client.modify({ oid: spec.orderId, order });
-    const st = data && typeof data === "object" && "status" in data ? (data as { status: string }).status : "";
-    if (st === "ok") return { ok: true };
-    return { ok: false, error: "Exchange did not return status ok." };
-  } catch (e: unknown) {
-    if (isApiRequestError(e)) return { ok: false, error: e.message };
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: msg };
-  }
+  const action = {
+    type: "modify",
+    oid: spec.orderId,
+    order: buildTpslModifyOrderWire(spec, assetIndex, szDecimals),
+  };
+  return postAgentL1Action(userWalletAddress, action);
 }
 
 /**
@@ -1937,11 +1962,6 @@ export async function batchSyncOrdersToExchange(
     return syncOrderToExchange(userWalletAddress, specs[0]);
   }
 
-  const agent = getStoredAgent(userWalletAddress);
-  if (!agent) {
-    return { ok: false, error: "Trading session not ready. Approve the trading key first." };
-  }
-
   const coin0 = specs[0].coin;
   if (!specs.every((s) => s.coin === coin0)) {
     return { ok: false, error: "batchModify requires all orders on the same coin." };
@@ -1953,22 +1973,12 @@ export async function batchSyncOrdersToExchange(
   }
 
   const szDecimals = getAssetMeta(coin0).szDecimals;
-  const modifies = specs.map((spec) => ({
-    oid: spec.orderId,
-    order: buildTpslModifyOrderWire(spec, assetIndex, szDecimals),
-  }));
-
-  try {
-    const transport = new HttpTransport({ isTestnet: false });
-    const wallet = new Wallet(agent.privateKey);
-    const client = new ExchangeClient({ transport, wallet });
-    const data = await client.batchModify({ modifies });
-    const st = data && typeof data === "object" && "status" in data ? (data as { status: string }).status : "";
-    if (st === "ok") return { ok: true };
-    return { ok: false, error: "Exchange did not return status ok." };
-  } catch (e: unknown) {
-    if (isApiRequestError(e)) return { ok: false, error: e.message };
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: msg };
-  }
+  const action = {
+    type: "batchModify",
+    modifies: specs.map((spec) => ({
+      oid: spec.orderId,
+      order: buildTpslModifyOrderWire(spec, assetIndex, szDecimals),
+    })),
+  };
+  return postAgentL1Action(userWalletAddress, action);
 }

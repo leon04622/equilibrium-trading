@@ -34,6 +34,7 @@ import {
   tickSize,
   type TrailingStopSession,
 } from "@/lib/trailing-stop-orchestrator";
+import { formatTpslExchangeError } from "@/lib/tpsl-exchange-error";
 
 const HL_TP = "#0ecb81";
 const HL_SL = "#f6465d";
@@ -541,7 +542,7 @@ export function ApexSovereign({
       }
       toast({
         title: "System Error",
-        description: errMsg || "Order modify rejected by the exchange.",
+        description: formatTpslExchangeError(errMsg || "Order modify rejected by the exchange."),
         variant: "destructive",
       });
     },
@@ -1076,13 +1077,17 @@ export function ApexSovereign({
           } else {
             onPendingClear(finalKind);
             if (finalKind === "sl") setTrailSession(null);
-            toast({ title: "Update failed", description: result.error, variant: "destructive" });
+            toast({
+              title: "Update failed",
+              description: formatTpslExchangeError(result.error || "Could not update TP/SL"),
+              variant: "destructive",
+            });
           }
         } catch (err) {
           onPendingClear(finalKind);
           toast({
             title: "System Error",
-            description: err instanceof Error ? err.message : "Unknown error",
+            description: formatTpslExchangeError(err instanceof Error ? err.message : "Unknown error"),
             variant: "destructive",
           });
         }

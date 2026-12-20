@@ -23,6 +23,13 @@ describe("Crypto Lifer 21/200 lanes", () => {
     expect(cryptoLiferAllowsPattern("bearish", ctx)).toBe(true);
   });
 
+  it("does not treat a 5m bear flag as short-eligible when 21 is still above 200", () => {
+    const ctx = describeCryptoLiferContext(46_369.5, 46_448.71, 44_793.5644);
+    expect(ctx.lane).toBe("long_pullback");
+    expect(cryptoLiferAllowsPattern("bearish", ctx)).toBe(false);
+    expect(ctx.reason).toMatch(/not a bull flag/i);
+  });
+
   it("allows a bull flag only when 21>200 and price is above both", () => {
     const ctx = describeCryptoLiferContext(47_200, 46_800, 45_500);
     expect(ctx.lane).toBe("long_trend");

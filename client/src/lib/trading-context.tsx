@@ -10,8 +10,10 @@ import {
   placeTriggerOrder,
   placeTrailingStopMarketOrder,
   syncOrderToExchange,
+  ensureHyperliquidTradingSession,
   type AccountState,
 } from "./hyperliquid-client";
+import { isMissingUserOrApiWalletError } from "./tpsl-exchange-error";
 import {
   convertRawFrontendOrdersToHl,
   mapClearinghouseAssetPositionsToDashboard,
@@ -929,6 +931,9 @@ export function TradingProvider({ children }: { children: ReactNode }) {
           tpSynced = true;
         } else {
           console.warn("[placeTPSL] TP modify failed, cancel+replace:", mod.error);
+          if (mod.error && isMissingUserOrApiWalletError(mod.error)) {
+            await ensureHyperliquidTradingSession(signer);
+          }
         }
       }
 
@@ -953,6 +958,9 @@ export function TradingProvider({ children }: { children: ReactNode }) {
           slSynced = true;
         } else {
           console.warn("[placeTPSL] SL modify failed, cancel+replace:", mod.error);
+          if (mod.error && isMissingUserOrApiWalletError(mod.error)) {
+            await ensureHyperliquidTradingSession(signer);
+          }
         }
       }
 
