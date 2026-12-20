@@ -9,11 +9,9 @@ import {
   cancelOrder as hlCancelOrder,
   placeTriggerOrder,
   placeTrailingStopMarketOrder,
-  syncOrderToExchange,
   ensureHyperliquidTradingSession,
   type AccountState,
 } from "./hyperliquid-client";
-import { isMissingUserOrApiWalletError } from "./tpsl-exchange-error";
 import {
   convertRawFrontendOrdersToHl,
   mapClearinghouseAssetPositionsToDashboard,
@@ -835,6 +833,10 @@ export function TradingProvider({ children }: { children: ReactNode }) {
     if (!signer) {
       return { success: false, error: "Wallet not connected" };
     }
+    const session = await ensureHyperliquidTradingSession(signer);
+    if (!session.success) {
+      return { success: false, error: session.error || "Trading session not ready." };
+    }
     if (isPlacingTPSLRef.current) {
       console.warn("[placeTPSL] Already placing TP/SL, ignoring duplicate call");
       return { success: false, error: "TP/SL placement already in progress" };
@@ -914,99 +916,20 @@ export function TradingProvider({ children }: { children: ReactNode }) {
           error: "Position size not available yet — wait a moment and set TP/SL again.",
         };
       }
-      let tpSynced = false;
-      let slSynced = false;
-
-      if (updateTp && tpSnap != null && tpOrder?.oid && walletAddress && hyperliquidSessionReady) {
-        const mod = await syncOrderToExchange(walletAddress, {
-          coin,
-          orderId: tpOrder.oid,
-          newPrice: tpSnap,
-          isBuy: !isLong,
-          size:
-            parseFloat(String(tpOrder.sz)) > 0 ? parseFloat(String(tpOrder.sz)) : orderSize,
-          tpsl: "tp",
-        });
-        if (mod.ok) {
-          tpSynced = true;
-        } else {
-          console.warn("[placeTPSL] TP modify failed, cancel+replace:", mod.error);
-          if (mod.error && isMissingUserOrApiWalletError(mod.error)) {
-            await ensureHyperliquidTradingSession(signer);
-          }
-        }
-      }
-
-      if (
-        updateSl &&
-        slSnap != null &&
-        !useTrailingSl &&
-        slOrder?.oid &&
-        walletAddress &&
-        hyperliquidSessionReady
-      ) {
-        const mod = await syncOrderToExchange(walletAddress, {
-          coin,
-          orderId: slOrder.oid,
-          newPrice: slSnap,
-          isBuy: !isLong,
-          size:
-            parseFloat(String(slOrder.sz)) > 0 ? parseFloat(String(slOrder.sz)) : orderSize,
-          tpsl: "sl",
-        });
-        if (mod.ok) {
-          slSynced = true;
-        } else {
-          console.warn("[placeTPSL] SL modify failed, cancel+replace:", mod.error);
-          if (mod.error && isMissingUserOrApiWalletError(mod.error)) {
-            await ensureHyperliquidTradingSession(signer);
-          }
-        }
-      }
-
-      if (tpSynced && (!updateSl || slSynced)) {
-        await refreshAccount();
-        if (walletAddress && pos && (updateTp || updateSl)) {
-          const { tpOk, slOk } = await verifyVenueTpslResting({
-            walletAddress,
-            coin,
-            position: pos,
-            snapRef,
-            expectedTp: updateTp ? tpSnap : null,
-            expectedSl: updateSl ? slSnap : null,
-          });
-          if (updateSl && slSnap != null && !slOk) {
-            return {
-              success: false,
-              error:
-                "Stop loss modify was not confirmed on Hyperliquid. Set SL again from the chart or Positions tab.",
-            };
-          }
-          if (updateTp && tpSnap != null && !tpOk) {
-            return {
-              success: false,
-              error:
-                "Take profit modify was not confirmed on Hyperliquid. Set TP again from the chart or Positions tab.",
-            };
-          }
-        }
-        return { success: true };
-      }
-
       const ordersToCancel: Array<{ oid: number }> = [];
       if (pos) {
         for (const order of openOrders.filter((o) => o.coin === coin && isVenueTpslCandidate(o))) {
           const kind = orderKindForTpsl(order, pos, markPrice);
           const shouldCancel =
-            (kind === "tp" && updateTp && !tpSynced) ||
-            (kind === "sl" && updateSl && !slSynced);
+            (kind === "tp" && updateTp) ||
+            (kind === "sl" && updateSl);
           if (shouldCancel && order.oid) {
             ordersToCancel.push({ oid: order.oid });
           }
         }
       }
 
-      if (updateTp && tpSnap != null && !tpSynced) {
+      if (updateTp && tpSnap != null) {
         const tpResult = await placeTriggerOrder(signer, {
           coin,
           isBuy: !isLong,
@@ -1018,7 +941,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
         results.push(tpResult);
       }
 
-      if (updateSl && slSnap != null && !slSynced) {
+      if (updateSl && slSnap != null) {
         let slResult: { success: boolean; error?: string };
         if (useTrailingSl) {
           slResult = await placeTrailingStopMarketOrder(signer, {
@@ -1076,7 +999,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
           expectedSl: updateSl ? slSnap : null,
         });
 
-        if (updateSl && slSnap != null && !slOk && !slSynced) {
+        if (updateSl && slSnap != null && !slOk) {
           console.warn("[placeTPSL] SL not on venue after place — retrying once");
           const retrySl = await placeTriggerOrder(signer, {
             coin,
@@ -1107,7 +1030,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        if (updateTp && tpSnap != null && !tpOk && !tpSynced) {
+        if (updateTp && tpSnap != null && !tpOk) {
           const retryTp = await placeTriggerOrder(signer, {
             coin,
             isBuy: !isLong,

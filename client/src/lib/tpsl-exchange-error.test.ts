@@ -8,7 +8,7 @@ import {
 describe("TP/SL exchange errors", () => {
   it("maps Hyperliquid missing API wallet to a session re-approve message", () => {
     const raw =
-      "User or API Wallet 0x024590a60f20754fe0778981cbc5823fca08186d does not exist.";
+      "User or API Wallet 0x8245805af6028754fe0778981cbc5823fca08186 does not exist.";
     expect(isMissingUserOrApiWalletError(raw)).toBe(true);
     expect(formatTpslExchangeError(raw)).toBe(TRADING_KEY_MISSING_COPY);
     expect(formatTpslExchangeError(raw)).not.toMatch(/0x0245/i);

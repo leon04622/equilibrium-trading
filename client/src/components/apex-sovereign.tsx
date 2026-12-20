@@ -20,7 +20,6 @@ import { useTrading } from "@/lib/trading-context";
 import { useWallet } from "@/lib/wallet-context";
 import { useToast } from "@/hooks/use-toast";
 import {
-  batchSyncOrdersToExchange,
   syncOrderToExchange,
   type TpslModifyOrderSpec,
 } from "@/lib/hyperliquid-client";
@@ -467,40 +466,11 @@ export function ApexSovereign({
       }
 
       const specs = items.map((i) => i.spec);
-      let ok = false;
       let errMsg = "";
-      try {
-        const res =
-          specs.length >= 2
-            ? await batchSyncOrdersToExchange(addr, specs)
-            : await syncOrderToExchange(addr, specs[0]);
-        ok = res.ok;
-        errMsg = res.error || "";
-      } catch (e: unknown) {
-        errMsg = e instanceof Error ? e.message : String(e);
-      }
-
-      for (const { kind } of items) {
-        setLineL1Pending(kind, false);
-      }
-
-      if (ok) {
-        toast({
-          title: specs.length >= 2 ? "TP & SL updated" : specs[0].tpsl === "tp" ? "Take Profit updated" : "Stop Loss updated",
-          description: specs.map((s) => `${s.tpsl.toUpperCase()}: $${fmt(s.newPrice)}`).join(" · "),
-        });
-        try {
-          await refreshAccountRef.current();
-        } catch {
-          /* ignore */
-        }
-        return;
-      }
 
       const pos = positionRef.current;
       if (pos) {
         const isLong = pos.side === "long";
-        const markAtDrop = pos.markPrice || currentPriceRef.current;
         let fallbackFailed = false;
         for (const { spec, kind, revertPrice } of items) {
           const tp =
@@ -519,8 +489,12 @@ export function ApexSovereign({
             onPendingClear(kind);
           } else {
             fallbackFailed = true;
+            errMsg = fb.error || errMsg;
             restoreLineAfterError(kind, revertPrice);
           }
+        }
+        for (const { kind } of items) {
+          setLineL1Pending(kind, false);
         }
         if (!fallbackFailed) {
           try {
@@ -529,10 +503,14 @@ export function ApexSovereign({
             /* ignore */
           }
           toast({
-            title: "TP/SL updated",
-            description: items.map((i) => `${i.kind.toUpperCase()}: $${fmt(i.spec.newPrice)}`).join(" · "),
+            title: specs.length >= 2 ? "TP & SL updated" : specs[0].tpsl === "tp" ? "Take Profit updated" : "Stop Loss updated",
+            description: specs.map((s) => `${s.tpsl.toUpperCase()}: $${fmt(s.newPrice)}`).join(" · "),
           });
           return;
+        }
+      } else {
+        for (const { kind } of items) {
+          setLineL1Pending(kind, false);
         }
       }
 
@@ -542,7 +520,7 @@ export function ApexSovereign({
       }
       toast({
         title: "System Error",
-        description: formatTpslExchangeError(errMsg || "Order modify rejected by the exchange."),
+        description: formatTpslExchangeError(errMsg || "Could not update TP/SL on Hyperliquid."),
         variant: "destructive",
       });
     },
@@ -1015,42 +993,11 @@ export function ApexSovereign({
         }
 
         const runModify = modifyOrderRef.current;
-        const hlOrder = finalKind === "tp" ? tpOrderRef.current : slOrderRef.current;
-        const revertPx =
-          startP != null
-            ? snapOrderPrice(startP, refPx)
-            : finalKind === "tp"
-              ? (tpPriceRef.current ?? finalPrice)
-              : (slPriceRef.current ?? finalPrice);
 
         try {
           if (runModify) {
             onPendingCommit(finalKind, finalPrice);
             await Promise.resolve(runModify(finalPrice, finalKind));
-            return;
-          }
-
-          if (
-            !fromGhost &&
-            hlOrder?.oid &&
-            walletAddressRef.current &&
-            hyperliquidSessionReadyRef.current
-          ) {
-            onPendingCommit(finalKind, finalPrice);
-            const spec: TpslModifyOrderSpec = {
-              coin: coinRef.current,
-              orderId: hlOrder.oid,
-              newPrice: finalPrice,
-              isBuy: pos.side !== "long",
-              size:
-                parseFloat(String(hlOrder.sz)) > 0 ? parseFloat(String(hlOrder.sz)) : pos.size,
-              tpsl: finalKind,
-            };
-            enqueueSdkModifyCommit({
-              spec,
-              kind: finalKind,
-              revertPrice: revertPx,
-            });
             return;
           }
 
@@ -1099,7 +1046,6 @@ export function ApexSovereign({
     },
     [
       applyLineVisual,
-      enqueueSdkModifyCommit,
       flushDragFrame,
       onDraggingChange,
       onPendingCommit,
