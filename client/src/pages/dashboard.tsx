@@ -258,30 +258,30 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="rounded-lg bg-primary/5 border border-primary/20 p-4">
-                <h4 className="font-semibold text-sm mb-3">SMA Crossover Strategy</h4>
+                <h4 className="font-semibold text-sm mb-3">Crypto Lifer 21/200 Strategy</h4>
                 <div className="space-y-3">
                   <div className="flex items-start gap-3">
                     <Badge variant="outline" className="shrink-0">1</Badge>
                     <p className="text-sm text-muted-foreground">
-                      Watch for the 21 SMA to cross the 200 SMA on the 1-minute chart
+                      The 200 is the trend filter. If price loses the 200, no longs — that is not a bull flag.
                     </p>
                   </div>
                   <div className="flex items-start gap-3">
                     <Badge variant="outline" className="shrink-0">2</Badge>
                     <p className="text-sm text-muted-foreground">
-                      Confirm price is above the 200 SMA on the 5-minute chart for longs
+                      Bull flags need 21 above 200 and price above both averages. Below the 21 but still above the 200 is a pullback: wait for a reclaim of the 21.
                     </p>
                   </div>
                   <div className="flex items-start gap-3">
                     <Badge variant="outline" className="shrink-0">3</Badge>
                     <p className="text-sm text-muted-foreground">
-                      Look for bull flags, triangles, and continuation patterns
+                      Falling wedges are not bull flags. They are contractions; only take a long if Crypto Lifer 21/200 still allows it.
                     </p>
                   </div>
                   <div className="flex items-start gap-3">
                     <Badge variant="outline" className="shrink-0">4</Badge>
                     <p className="text-sm text-muted-foreground">
-                      For shorts: when 21 crosses below 200, look for bear flags
+                      Shorts when 21 is below 200 and price is below both. Below 21 and 200 on a 3m chart is not a bullish flag.
                     </p>
                   </div>
                 </div>

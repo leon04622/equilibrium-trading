@@ -1,6 +1,7 @@
 /**
  * Universal pattern engine (Equilibrium): MTF candles, full pattern library + Apex + H&S,
- * **unfiltered geometry** (SMMA is advisory on each signal, not a veto). See `MultiPatternEngine.ts`.
+ * Geometry is still detected unfiltered; Crypto Lifer 21/200 sets `tradeable`.
+ * See `shared/crypto-lifer.ts` and `MultiPatternEngine.ts`.
  */
 import pLimit from "p-limit";
 import { getCandles, getSpotAtIndexDisplayMap, type HyperliquidCandle } from "./hyperliquid";
@@ -27,6 +28,7 @@ import {
 } from "./sma-detection";
 import { type ApexGeometricResult } from "./ApexDetectionEngine";
 import { gatherMultiPatternCandidates } from "./MultiPatternEngine";
+import { cryptoLiferAllowsPattern, describeCryptoLiferContext } from "@shared/crypto-lifer";
 import { findPivotHighsLows } from "./pattern-shoulders";
 
 export { findPivotHighsLows, detectHeadAndShoulders, detectInverseHeadAndShoulders } from "./pattern-shoulders";
@@ -210,12 +212,18 @@ function buildDynamicEducation(
         ? " Three-trough base with a central head: sustained trade above the neckline validates the reversal structure."
         : "";
 
+  const wedgeNote = displayName.includes("Falling Wedge")
+    ? " Falling wedges are not bull flags. They are contractions; Crypto Lifer only allows a long when 21 is above 200 and price is still above both averages."
+    : displayName.includes("Rising Wedge")
+      ? " Rising wedges are not bear flags. Treat the 21/200 stack as the filter, not the wedge label."
+      : "";
+
   let base = `${displayName} on ${tf}: `;
   if (structuralBias === "bullish") base += "Geometry is constructive for upside resolution when confirmation holds.";
   else if (structuralBias === "bearish") base += "Geometry favors downside resolution if support/necklines fail.";
   else base += "Neutral geometry — direction comes from the eventual breakout.";
   if (counterTrend) base += " Labelled Counter-Trend / Secondary vs current market bias — treat as lower conviction unless reclaim/break is decisive.";
-  base += ` ${hsNote}${bearFlagExtra}${bullFlagExtra}`;
+  base += ` ${hsNote}${wedgeNote}${bearFlagExtra}${bullFlagExtra}`;
   if (!volumeOk && (displayName.includes("Flag") || displayName.toLowerCase().includes("triangle"))) {
     base += " Volume did not contract cleanly in consolidation — higher false-break risk.";
   }
@@ -277,21 +285,10 @@ function buildEducationalSignalFromCandidate(
 
   const price = currentSMA.price;
   const { sma21: s21, sma200: s200 } = currentSMA;
-  const tradeable = best.p.tradeEligible !== false;
-  let maFilterReason = best.p.tradeEligibilityReason || "";
-  if (structural === "bullish") {
-    const aligned = price > s21 && price > s200;
-    maFilterReason = aligned
-      ? "Pattern shown — price above both 21/200 SMMA (context aligns)."
-      : "Pattern shown — geometry is valid; SMMA is advisory (price not above both MAs).";
-  } else if (structural === "bearish") {
-    const aligned = price < s21 && price < s200;
-    maFilterReason = aligned
-      ? "Pattern shown — price below both 21/200 SMMA (context aligns)."
-      : "Pattern shown — geometry is valid; SMMA is advisory (price not below both MAs).";
-  } else {
-    maFilterReason = "Neutral geometry — use SMMA and higher timeframe for direction.";
-  }
+  const lifer = describeCryptoLiferContext(price, s21, s200);
+  const tradeable =
+    best.p.tradeEligible !== false && cryptoLiferAllowsPattern(structural, lifer);
+  const maFilterReason = best.p.tradeEligibilityReason || lifer.reason;
 
   const smaRelationship = `${marketBiasLabel} Pattern: ${best.p.displayName}.`;
   const sameApex = !!(apexResult.pattern && best.p.name === apexResult.pattern.name);
@@ -406,7 +403,8 @@ export async function analyzeEducationalUniversal(
     if (!crossover) return [];
     const crossBias = crossover === "bullish_crossover" ? "bullish" : "bearish";
     const price = currentSMA.price;
-    const crossoverTradeable = true;
+    const lifer = describeCryptoLiferContext(price, currentSMA.sma21, currentSMA.sma200);
+    const crossoverTradeable = cryptoLiferAllowsPattern(crossBias, lifer);
     const ed = buildDynamicEducation(
       "SMA crossover",
       timeframe,
@@ -432,14 +430,7 @@ export async function analyzeEducationalUniversal(
         whatToWatch: ed.whatToWatch,
         detectedAt: new Date(),
         tradeable: crossoverTradeable,
-        maFilterReason:
-          crossover === "bullish_crossover"
-            ? price > currentSMA.sma21 && price > currentSMA.sma200
-              ? "Crossover shown — price above both 21/200 SMMA (context aligns)."
-              : "Crossover shown — geometry/regime event; SMMA position is advisory only."
-            : price < currentSMA.sma21 && price < currentSMA.sma200
-              ? "Crossover shown — price below both 21/200 SMMA (context aligns)."
-              : "Crossover shown — geometry/regime event; SMMA position is advisory only.",
+        maFilterReason: lifer.reason,
         marketBiasLabel,
         apexEngineNote: apexResult.note,
         apexScanState: apexResult.scanState,

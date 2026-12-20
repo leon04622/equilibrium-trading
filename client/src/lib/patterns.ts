@@ -284,7 +284,7 @@ export const tradingPatterns: PatternDefinition[] = [
     name: "Falling Wedge (Bullish)",
     type: "reversal",
     direction: "bullish",
-    description: "A bullish pattern where price makes lower highs and lower lows in a narrowing, downward-sloping range.",
+    description: "A contraction with lower highs and lower lows. Textbook bias is often up, but it is not a Crypto Lifer bull flag — only take it as a long if 21 is above 200 and price has not lost the 200.",
     howToIdentify: [
       "Both support and resistance lines slope downward",
       "Lines converge (getting narrower)",

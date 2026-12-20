@@ -42,6 +42,12 @@ import {
 } from "@/lib/chart-candle-merge";
 import { mergeHlCandleIntoSeries, subscribeHyperliquidCandles } from "@/lib/hyperliquid-candle-ws";
 import { computeSmmaSeries } from "@/lib/smma-worker-client";
+import {
+  liveCryptoLiferReason,
+  overlayHeadline,
+  overlayStatusPresentation,
+  selectBestSignal,
+} from "@/lib/pattern-signal-rank";
 
 interface EducationalPatternSignal {
   id: string;
@@ -225,104 +231,10 @@ function visibleLogicalRangeForBarCount(barCount: number, preferredBars: number 
   };
 }
 
-function rankPatternStatus(status: EducationalPatternSignal["patternStatus"]): number {
-  if (status === "developed") return 3;
-  if (status === "breakout_watch") return 2;
-  return 1;
-}
-
-function rankApexTier(tier?: EducationalPatternSignal["apexTier"]): number {
-  if (tier === "high_probability_trend_aligned") return 2;
-  if (tier === "standard") return 1;
-  return 0;
-}
-
-function getPatternStatusPresentation(status: EducationalPatternSignal["patternStatus"]): {
-  label: string;
-  className: string;
-} {
-  if (status === "forming") {
-    return { label: "FORMING", className: "bg-blue-800" };
-  }
-  if (status === "breakout_watch") {
-    return { label: "WATCH", className: "bg-amber-800 text-amber-100" };
-  }
-  return { label: "DEVELOPED", className: "bg-emerald-800" };
-}
-
-function buildLiveSmmaReason(
-  signal: EducationalPatternSignal,
-  smaStatus: { sma21: number; sma200: number; isBullish: boolean } | null,
-  livePrice: number | null,
-): string {
-  if (!smaStatus || livePrice == null || !Number.isFinite(livePrice)) {
-    return signal.maFilterReason;
-  }
-
-  if (signal.bias === "bullish") {
-    const aligned = livePrice > smaStatus.sma21 && livePrice > smaStatus.sma200;
-    return aligned
-      ? "Live chart context aligns: price is above the chart's 21/200 SMMA."
-      : "Live chart context is mixed: bullish geometry is present, but price is not above both chart SMMAs.";
-  }
-  if (signal.bias === "bearish") {
-    const aligned = livePrice < smaStatus.sma21 && livePrice < smaStatus.sma200;
-    return aligned
-      ? "Live chart context aligns: price is below the chart's 21/200 SMMA."
-      : "Live chart context is mixed: bearish geometry is present, but price is not below both chart SMMAs.";
-  }
-  return "Live chart context is neutral: use the 21/200 SMMA and higher timeframe for direction.";
-}
-
-function normalizePatternCoinKey(value: string): string {
-  return value
-    .replace(/^@/, "")
-    .replace(/^BINANCE:/i, "")
-    .replace(/USDT$/i, "")
-    .replace(/-PERP$/i, "")
-    .trim()
-    .toUpperCase();
-}
-
 function patternScanAuthHeaders(wallet: string | null | undefined): HeadersInit {
   if (!wallet?.trim()) return {};
   const w = wallet.trim();
   return { "x-wallet-address": w, Authorization: `Bearer ${w}` };
-}
-
-function selectBestSignal(
-  signals: EducationalPatternSignal[] | undefined,
-  coin: string,
-  interval: string,
-): EducationalPatternSignal | null {
-  if (!signals?.length) return null;
-
-  const coinKey = normalizePatternCoinKey(coin);
-  const intervalKey = interval.trim();
-  const matches = signals.filter(
-    (signal) =>
-      normalizePatternCoinKey(signal.coin) === coinKey && signal.timeframe === intervalKey,
-  );
-  if (matches.length === 0) return null;
-
-  return [...matches].sort((a, b) => {
-    const statusDiff = rankPatternStatus(b.patternStatus) - rankPatternStatus(a.patternStatus);
-    if (statusDiff !== 0) return statusDiff;
-
-    const apexDiff = rankApexTier(b.apexTier) - rankApexTier(a.apexTier);
-    if (apexDiff !== 0) return apexDiff;
-
-    const volumeDiff = Number(Boolean(b.volumeConfirmed)) - Number(Boolean(a.volumeConfirmed));
-    if (volumeDiff !== 0) return volumeDiff;
-
-    const trendDiff = Number(Boolean(a.counterTrend)) - Number(Boolean(b.counterTrend));
-    if (trendDiff !== 0) return trendDiff;
-
-    const detectedAtDiff = new Date(b.detectedAt).getTime() - new Date(a.detectedAt).getTime();
-    if (detectedAtDiff !== 0) return detectedAtDiff;
-
-    return a.patternName.localeCompare(b.patternName);
-  })[0] ?? null;
 }
 
 function PatternChartComponent({
@@ -652,8 +564,7 @@ function PatternChartComponent({
     };
   }, [candles, parsePrice]);
 
-  // Show ALL detected patterns — do NOT gate by MA direction here.
-  // Server sets tradeable for geometric setups; card copy explains SMMA as context only.
+  // Feature Crypto Lifer-eligible setups; pullbacks stay as context, lost-200 longs are hidden.
   useEffect(() => {
     const currentSignal = selectBestSignal(signals, coin, interval);
     setActiveSignal(currentSignal ?? null);
@@ -681,8 +592,17 @@ function PatternChartComponent({
     });
   }, [tpslDragging]);
 
-  const activeSignalStatus = activeSignal ? getPatternStatusPresentation(activeSignal.patternStatus) : null;
-  const liveSmmaReason = activeSignal ? buildLiveSmmaReason(activeSignal, smaStatus, liveChartPrice) : "";
+  const activeSignalStatus = activeSignal
+    ? overlayStatusPresentation(activeSignal.patternStatus, activeSignal.tradeable)
+    : null;
+  const liveSmmaReason = activeSignal
+    ? liveCryptoLiferReason(
+        liveChartPrice,
+        smaStatus?.sma21 ?? activeSignal.sma21,
+        smaStatus?.sma200 ?? activeSignal.sma200,
+        activeSignal.maFilterReason,
+      )
+    : "";
   const displayedSma21 = smaStatus?.sma21 ?? activeSignal?.sma21 ?? null;
   const displayedSma200 = smaStatus?.sma200 ?? activeSignal?.sma200 ?? null;
   const smmaLabel = smaStatus ? "Live chart SMMA" : "Scanner snapshot";
@@ -1514,13 +1434,15 @@ function PatternChartComponent({
           >
             {/* Header */}
             <div className="flex items-center gap-1.5 mb-2">
-              {activeSignal.bias === "bullish"
+              {activeSignal.tradeable === false
+                ? <AlertCircle className="h-3.5 w-3.5 text-orange-400 shrink-0" />
+                : activeSignal.bias === "bullish"
                 ? <TrendingUp className="h-3.5 w-3.5 text-green-400 shrink-0" />
                 : activeSignal.bias === "bearish"
                 ? <TrendingDown className="h-3.5 w-3.5 text-red-400 shrink-0" />
                 : <AlertCircle className="h-3.5 w-3.5 text-yellow-400 shrink-0" />}
-              <span className={`text-[11px] font-bold ${activeSignal.bias === "bullish" ? "text-green-300" : activeSignal.bias === "bearish" ? "text-red-300" : "text-yellow-300"}`}>
-                {activeSignal.bias === "bullish" ? "Bullish Pattern" : activeSignal.bias === "bearish" ? "Bearish Pattern" : "Neutral Pattern"}
+              <span className={`text-[11px] font-bold ${activeSignal.tradeable === false ? "text-orange-300" : activeSignal.bias === "bullish" ? "text-green-300" : activeSignal.bias === "bearish" ? "text-red-300" : "text-yellow-300"}`}>
+                {overlayHeadline(activeSignal)}
               </span>
               <Badge className={`ml-auto text-[8px] px-1 shrink-0 ${activeSignalStatus?.className ?? "bg-emerald-800"}`}>
                 {activeSignalStatus?.label ?? "DEVELOPED"}
@@ -1537,8 +1459,8 @@ function PatternChartComponent({
               <div className={`rounded px-2 py-1 mb-2 ${activeSignal.tradeable ? "bg-green-900/50 border border-green-700/50" : "bg-orange-900/30 border border-orange-700/30"}`}>
               <p className={`text-[10px] font-semibold ${activeSignal.tradeable ? "text-green-300" : "text-orange-300"}`}>
                 {activeSignal.tradeable
-                  ? "✓ Pattern visible — geometry-first scanner"
-                  : "⚠ Context note — review SMMA copy on card"}
+                  ? "✓ Crypto Lifer aligned — 21/200 allows this setup"
+                  : "⚠ Not a Crypto Lifer bull/bear flag — geometry only"}
               </p>
               {typeof activeSignal.qualityScore === "number" && (
                 <p className="text-[9px] text-[#c5d0e0] mt-0.5">

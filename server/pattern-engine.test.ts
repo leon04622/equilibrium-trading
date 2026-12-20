@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { HyperliquidCandle } from "./hyperliquid";
 import { gatherMultiPatternCandidates } from "./MultiPatternEngine";
-import { applyClosedCandleConfirmation } from "./pattern-enrichment";
+import { applyClosedCandleConfirmation, smmaTradeEligible } from "./pattern-enrichment";
+import type { DetectedPattern } from "./sma-detection";
 import { replayPatternHistory } from "./pattern-replay";
 import { lastSmma } from "@shared/smma";
 import { detectRsiDivergence } from "./rsi-divergence";
@@ -167,6 +168,46 @@ describe("pattern engine upgrade", () => {
     expect(p.qualityScore).toBeLessThanOrEqual(100);
     expect((p.qualityFactors ?? []).length).toBeGreaterThan(0);
     expect(JSON.stringify(p.qualityFactors)).not.toMatch(/chance of winning/i);
+  });
+
+  it("does not make a falling wedge trade-eligible when price is below 21 and 200", () => {
+    const closes: number[] = [];
+    for (let i = 0; i < 250; i++) closes.push(100 - i * 0.12);
+    const pattern: DetectedPattern = {
+      name: "falling_wedge",
+      displayName: "Falling Wedge (Bullish)",
+      status: "breakout_confirmed",
+      entryPrice: closes[closes.length - 1]!,
+      stopLoss: closes[closes.length - 1]! - 1,
+      takeProfit: closes[closes.length - 1]! + 1,
+      breakoutLevel: closes[closes.length - 1]!,
+      currentPrice: closes[closes.length - 1]!,
+      confidence: 70,
+    };
+    const elig = smmaTradeEligible(pattern, closes, 1);
+    expect(elig.eligible).toBe(false);
+    expect(elig.reason).toMatch(/not a bull flag/i);
+  });
+
+  it("treats below-21 / above-200 with 21>200 as a pullback, not a bull-flag long", () => {
+    const closes: number[] = [];
+    for (let i = 0; i < 230; i++) closes.push(40 + i * 0.35);
+    const peak = closes[closes.length - 1]!;
+    for (let i = 1; i <= 20; i++) closes.push(peak - i * 0.9);
+    const pattern: DetectedPattern = {
+      name: "falling_wedge",
+      displayName: "Falling Wedge (Bullish)",
+      status: "breakout_confirmed",
+      entryPrice: closes[closes.length - 1]!,
+      stopLoss: closes[closes.length - 1]! - 1,
+      takeProfit: closes[closes.length - 1]! + 1,
+      breakoutLevel: closes[closes.length - 1]!,
+      currentPrice: closes[closes.length - 1]!,
+      confidence: 70,
+    };
+    const elig = smmaTradeEligible(pattern, closes, 1);
+    expect(elig.eligible).toBe(false);
+    expect(elig.reason).toMatch(/pullback|not a bull flag/i);
   });
 
   it("rsi divergence module is optional evidence", () => {

@@ -69,9 +69,9 @@ export default function Docs() {
             environment is more bearish.
           </p>
           <p>
-            The scanner is <strong className="text-foreground">geometry first</strong>. If a wedge, flag, triangle, or
-            reversal pattern is structurally valid, it can still appear even if the moving-average context is mixed.
-            That means the chart patterns are not hidden just because the trend is not perfectly aligned.
+            The scanner still <strong className="text-foreground">detects geometry</strong> (flags, wedges, triangles),
+            but Crypto Lifer 21/200 decides whether it is a tradeable long or short. A falling wedge is not a bull flag.
+            Price below the 21 with the 200 still holding is a pullback. Price below both 21 and 200 is not a long.
           </p>
           <p>
             Results are shown across multiple timeframes so you can compare short-term opportunities with slower, more
