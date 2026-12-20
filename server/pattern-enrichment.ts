@@ -6,6 +6,7 @@ import {
   type QualityFactor,
 } from "./sma-detection";
 import { classifySmmaTrend, type SmmaTrendRegime } from "@shared/smma";
+import { cryptoLiferAllowsPattern, describeCryptoLiferContext } from "@shared/crypto-lifer";
 import { wilderAtr } from "@shared/atr";
 import { lastClosedBarIndex } from "@shared/ohlcv-normalize";
 
@@ -98,27 +99,18 @@ export function smmaTradeEligible(
   if (!ctx) {
     return { eligible: true, regime: "unknown", reason: "SMMA warm-up incomplete — eligibility not blocked." };
   }
-  if (bias === "bullish" && ctx.regime === "bearish") {
+  const lifer = describeCryptoLiferContext(ctx.price, ctx.smma21, ctx.smma200);
+  if (!cryptoLiferAllowsPattern(bias, lifer)) {
     return {
       eligible: false,
       regime: ctx.regime,
-      reason: "Geometry is bullish but 21/200 SMMA regime is bearish (shown, not trade-eligible).",
-    };
-  }
-  if (bias === "bearish" && ctx.regime === "bullish") {
-    return {
-      eligible: false,
-      regime: ctx.regime,
-      reason: "Geometry is bearish but 21/200 SMMA regime is bullish (shown, not trade-eligible).",
+      reason: lifer.reason,
     };
   }
   return {
     eligible: true,
     regime: ctx.regime,
-    reason:
-      ctx.regime === "mixed"
-        ? "SMMA mixed/chop — pattern shown; treat eligibility as cautious."
-        : `SMMA regime ${ctx.regime} does not veto this structure.`,
+    reason: lifer.reason,
   };
 }
 

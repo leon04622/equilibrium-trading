@@ -36,6 +36,12 @@ export type PatternLifecycle =
 
 export type QualityFactor = { name: string; points: number; note: string };
 
+export type OverlayGeometryPoint = { t: number; price: number };
+export type OverlayGeometry = {
+  upper: OverlayGeometryPoint[];
+  lower: OverlayGeometryPoint[];
+};
+
 export type PatternName = 
   | "bull_flag" | "bear_flag" 
   | "bullish_pennant" | "bearish_pennant"
@@ -63,6 +69,8 @@ export interface DetectedPattern {
   tradeEligible?: boolean;
   tradeEligibilityReason?: string;
   smmaRegime?: string;
+  /** Two trendlines for the chart overlay (featured pattern only). */
+  overlayGeometry?: OverlayGeometry;
 }
 
 export interface CrossoverSignal {
@@ -703,6 +711,21 @@ function detectDoublePattern(candles: HyperliquidCandle[], isBullish: boolean, t
   );
 }
 
+function geometryFromSwings(
+  candles: HyperliquidCandle[],
+  highs: { price: number; idx: number }[],
+  lows: { price: number; idx: number }[],
+): OverlayGeometry | undefined {
+  const mapPts = (pts: { price: number; idx: number }[]) =>
+    pts
+      .filter((p) => p.idx >= 0 && p.idx < candles.length && Number.isFinite(p.price))
+      .map((p) => ({ t: candles[p.idx]!.t, price: p.price }));
+  const upper = mapPts(highs);
+  const lower = mapPts(lows);
+  if (upper.length < 2 || lower.length < 2) return undefined;
+  return { upper, lower };
+}
+
 // Detect Wedge patterns (Rising/Falling)
 // A wedge is defined by two converging trendlines — both pointing the SAME direction
 // (both up for rising wedge, both down for falling wedge) but with different slopes,
@@ -782,6 +805,7 @@ function detectWedgePatternInWindow(
       breakoutLevel: support,
       currentPrice,
       confidence: status === "breakout_confirmed" ? 70 : status === "breakout_pending" ? 55 : 42,
+      overlayGeometry: geometryFromSwings(recentCandles, recentHighs, recentLows),
     };
   }
 
@@ -820,6 +844,7 @@ function detectWedgePatternInWindow(
       breakoutLevel: resistance,
       currentPrice,
       confidence: status === "breakout_confirmed" ? 70 : status === "breakout_pending" ? 55 : 42,
+      overlayGeometry: geometryFromSwings(recentCandles, recentHighs, recentLows),
     };
   }
 

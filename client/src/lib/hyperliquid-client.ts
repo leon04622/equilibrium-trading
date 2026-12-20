@@ -1,6 +1,5 @@
 import { JsonRpcSigner, Wallet, getAddress } from "ethers";
-import { ExchangeClient, HttpTransport, InfoClient } from "@nktkas/hyperliquid";
-import { ApiRequestError } from "@nktkas/hyperliquid/api/exchange";
+import { HttpTransport, InfoClient } from "@nktkas/hyperliquid";
 import { signL1Action as sdkSignL1Action, PrivateKeySigner } from "@nktkas/hyperliquid/signing";
 import {
   HL_BUILDER_ADDRESS as BUILDER_ADDRESS,
@@ -28,6 +27,7 @@ function formatHlExchangeError(result: unknown): string {
 import { isUserRejectedWalletError } from "@/lib/wallet-errors";
 import { signTypedDataHyperliquid } from "@/lib/eip712-typed-data";
 import { fetchApexHlOnboardingSnapshot } from "@/lib/hyperliquid-onboarding";
+import { formatTpslExchangeError, isMissingUserOrApiWalletError } from "@/lib/tpsl-exchange-error";
 
 type HlWalletAuthStep = "ok" | "user_cancelled" | "failed";
 
@@ -229,6 +229,17 @@ export async function ensureHyperliquidTradingSession(
     }
 
     let stored = getStoredAgent(userAddress);
+    if (stored) {
+      try {
+        const snap = await fetchApexHlOnboardingSnapshot(userAddress, stored.address);
+        if (!snap.agentOnL1) {
+          clearHyperliquidAgentOnly(userAddress);
+          stored = null;
+        }
+      } catch {
+        /* Info API failure — keep the stored key and try it */
+      }
+    }
     if (!stored) {
       const agent = generateAgentKey();
       const authorized = await authorizeAgent(signer, agent.address);
@@ -499,13 +510,7 @@ async function approveBuilderFee(signer: JsonRpcSigner): Promise<HlWalletAuthRes
 export async function getOrCreateAgent(signer: JsonRpcSigner): Promise<{ privateKey: string; address: string } | null> {
   const userAddress = await signer.getAddress();
 
-  const stored = getStoredAgent(userAddress);
-  if (stored) {
-    console.log("Using existing agent:", stored.address);
-    return { privateKey: stored.privateKey, address: stored.address };
-  }
-
-  // Lazy creation (e.g. deep link) — still one-time wallet prompts, bundled here
+  // Always verify extraAgents — a stale local key is the SL/TP "API Wallet does not exist" failure.
   const session = await ensureHyperliquidTradingSession(signer);
   if (!session.success) {
     console.error("getOrCreateAgent:", session.error);
@@ -513,7 +518,11 @@ export async function getOrCreateAgent(signer: JsonRpcSigner): Promise<{ private
   }
 
   const created = getStoredAgent(userAddress);
-  return created ? { privateKey: created.privateKey, address: created.address } : null;
+  if (created) {
+    console.log("Using existing agent:", created.address);
+    return { privateKey: created.privateKey, address: created.address };
+  }
+  return null;
 }
 
 export interface OrderRequest {
@@ -1272,108 +1281,104 @@ export async function placeTriggerOrder(
   signer: JsonRpcSigner,
   order: TriggerOrderRequest
 ): Promise<OrderResponse> {
-  try {
-    // Get or create an authorized agent
-    const agent = await getOrCreateAgent(signer);
-    if (!agent) {
-      return { success: false, error: "Failed to authorize trading agent" };
-    }
-    
-    const assetIndex = await getAssetIndex(order.coin);
-    if (assetIndex === null) {
-      return { success: false, error: `Unknown asset: ${order.coin}` };
-    }
-
-    const nonce = getUniqueNonce();
-    
-    const tpsl = order.isStopLoss ? "sl" : "tp";
-    // For trigger market orders, the limit price acts as a "worst acceptable fill" guard.
-    // Sell orders (close long): set limit below trigger so the order fills even if the
-    // market gaps past the trigger. Buy orders (close short): set limit above trigger.
-    const SLIPPAGE = 0.05;
-    const limitPrice = order.orderPrice
-      ? order.orderPrice
-      : order.isBuy
-        ? order.triggerPrice * (1 + SLIPPAGE)
-        : order.triggerPrice * (1 - SLIPPAGE);
-    
-    const szDecimals = getAssetMeta(order.coin).szDecimals;
-    const orderWire = {
-      a: assetIndex,
-      b: order.isBuy,
-      p: formatPrice(limitPrice, order.coin),
-      s: sizeToWire(order.size, szDecimals),
-      r: order.reduceOnly !== false,
-      t: {
-        trigger: {
-          isMarket: !order.orderPrice,
-          triggerPx: floatToWire(order.triggerPrice),
-          tpsl,
-        },
-      },
-    };
-
-    const signerAddress = await signer.getAddress();
-
-    const action: Record<string, unknown> = {
-      type: "order",
-      orders: [orderWire],
-      grouping: order.reduceOnly !== false ? "positionTpsl" : "na",
-    };
-    if (shouldAttachBuilderToOrders(signerAddress)) {
-      action.builder = { b: BUILDER_ADDRESS, f: HL_BUILDER_FEE_F };
-    }
-
-    const signature = await signL1ActionWithAgent(
-      agent.privateKey,
-      action,
-      nonce,
-      null
-    );
-
-    const payload = {
-      action,
-      nonce,
-      signature,
-      vaultAddress: null,
-    };
-
-    const response = await fetch(EXCHANGE_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const result = await response.json();
-    console.log(`[placeTriggerOrder] ${tpsl.toUpperCase()} response:`, JSON.stringify(result));
-
-    if (result.status === "ok") {
-      const parsed = parseOrderPlacementStatuses(result.response?.data?.statuses);
-      if (parsed.error) {
-        console.error(`[placeTriggerOrder] ${tpsl.toUpperCase()} order error:`, parsed.error);
-        return { success: false, error: parsed.error };
+  let lastError = "Failed to place trigger order";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const agent = await getOrCreateAgent(signer);
+      if (!agent) {
+        lastError = "Failed to authorize trading agent";
+        break;
       }
-      if (parsed.orderId) {
+
+      const assetIndex = await getAssetIndex(order.coin);
+      if (assetIndex === null) {
+        return { success: false, error: `Unknown asset: ${order.coin}` };
+      }
+
+      const nonce = getUniqueNonce();
+      const tpsl = order.isStopLoss ? "sl" : "tp";
+      const SLIPPAGE = 0.05;
+      const limitPrice = order.orderPrice
+        ? order.orderPrice
+        : order.isBuy
+          ? order.triggerPrice * (1 + SLIPPAGE)
+          : order.triggerPrice * (1 - SLIPPAGE);
+
+      const szDecimals = getAssetMeta(order.coin).szDecimals;
+      const orderWire = {
+        a: assetIndex,
+        b: order.isBuy,
+        p: formatPrice(limitPrice, order.coin),
+        s: sizeToWire(order.size, szDecimals),
+        r: order.reduceOnly !== false,
+        t: {
+          trigger: {
+            isMarket: !order.orderPrice,
+            triggerPx: floatToWire(order.triggerPrice),
+            tpsl,
+          },
+        },
+      };
+
+      const signerAddress = await signer.getAddress();
+      const action: Record<string, unknown> = {
+        type: "order",
+        orders: [orderWire],
+        grouping: order.reduceOnly !== false ? "positionTpsl" : "na",
+      };
+      if (shouldAttachBuilderToOrders(signerAddress)) {
+        action.builder = { b: BUILDER_ADDRESS, f: HL_BUILDER_FEE_F };
+      }
+
+      const signature = await signL1ActionWithAgent(agent.privateKey, action, nonce, null);
+      const payload = { action, nonce, signature, vaultAddress: null };
+      const response = await fetch(EXCHANGE_API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      console.log(`[placeTriggerOrder] ${tpsl.toUpperCase()} response:`, JSON.stringify(result));
+
+      if (result.status === "ok") {
+        const parsed = parseOrderPlacementStatuses(result.response?.data?.statuses);
+        if (parsed.error) {
+          lastError = String(parsed.error);
+          if (attempt === 0 && isMissingUserOrApiWalletError(lastError)) {
+            clearHyperliquidAgentOnly(signerAddress);
+            continue;
+          }
+          return { success: false, error: formatTpslExchangeError(lastError) };
+        }
+        if (parsed.orderId) {
+          return { success: true, orderId: parsed.orderId, status: "open" };
+        }
         return {
-          success: true,
-          orderId: parsed.orderId,
-          status: "open",
+          success: false,
+          error: `${tpsl.toUpperCase()} was not accepted on the exchange (no resting order).`,
         };
       }
-      return {
-        success: false,
-        error: `${tpsl.toUpperCase()} was not accepted on the exchange (no resting order).`,
-      };
-    }
 
-    return { 
-      success: false, 
-      error: result.response?.data || result.error || JSON.stringify(result) 
-    };
-  } catch (error: any) {
-    console.error("Place trigger order error:", error);
-    return { success: false, error: error.message || "Failed to place trigger order" };
+      lastError = String(result.response?.data || result.error || JSON.stringify(result));
+      if (attempt === 0 && isMissingUserOrApiWalletError(lastError)) {
+        clearHyperliquidAgentOnly(signerAddress);
+        continue;
+      }
+      return { success: false, error: formatTpslExchangeError(lastError) };
+    } catch (error: unknown) {
+      lastError = error instanceof Error ? error.message : "Failed to place trigger order";
+      if (attempt === 0 && isMissingUserOrApiWalletError(lastError)) {
+        try {
+          clearHyperliquidAgentOnly(await signer.getAddress());
+        } catch {
+          /* ignore */
+        }
+        continue;
+      }
+      return { success: false, error: formatTpslExchangeError(lastError) };
+    }
   }
+  return { success: false, error: formatTpslExchangeError(lastError) };
 }
 
 export async function closePosition(
@@ -1885,44 +1890,58 @@ function buildTpslModifyOrderWire(spec: TpslModifyOrderSpec, assetIndex: number,
   };
 }
 
-function isApiRequestError(e: unknown): e is InstanceType<typeof ApiRequestError> {
-  return typeof e === "object" && e !== null && (e as { name?: string }).name === "ApiRequestError";
-}
-
-/**
- * L1 `modify` via SDK: updates an existing TP/SL trigger order to a new trigger price.
- * Signs with the stored API agent key (approveAgent); `userWalletAddress` selects that agent.
- */
-export async function syncOrderToExchange(
+async function postAgentL1Action(
   userWalletAddress: string,
-  spec: TpslModifyOrderSpec,
+  action: Record<string, unknown>,
 ): Promise<{ ok: boolean; error?: string }> {
   const agent = getStoredAgent(userWalletAddress);
   if (!agent) {
     return { ok: false, error: "Trading session not ready. Approve the trading key first." };
   }
 
+  try {
+    const nonce = getUniqueNonce();
+    const signature = await signL1ActionWithAgent(agent.privateKey, action, nonce, null);
+    const response = await fetch(EXCHANGE_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, nonce, signature, vaultAddress: null }),
+    });
+    const result = await response.json();
+    if (result.status === "ok") return { ok: true };
+    const raw = formatHlExchangeError(result);
+    if (isMissingUserOrApiWalletError(raw)) {
+      clearHyperliquidAgentOnly(userWalletAddress);
+    }
+    return { ok: false, error: formatTpslExchangeError(raw) };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (isMissingUserOrApiWalletError(msg)) {
+      clearHyperliquidAgentOnly(userWalletAddress);
+    }
+    return { ok: false, error: formatTpslExchangeError(msg) };
+  }
+}
+
+/**
+ * L1 `modify` with the same agent signing path as place/cancel (not ExchangeClient + ethers.Wallet).
+ */
+export async function syncOrderToExchange(
+  userWalletAddress: string,
+  spec: TpslModifyOrderSpec,
+): Promise<{ ok: boolean; error?: string }> {
   const assetIndex = await getAssetIndex(spec.coin);
   if (assetIndex === null) {
     return { ok: false, error: `Unknown asset: ${spec.coin}` };
   }
 
   const szDecimals = getAssetMeta(spec.coin).szDecimals;
-  const order = buildTpslModifyOrderWire(spec, assetIndex, szDecimals);
-
-  try {
-    const transport = new HttpTransport({ isTestnet: false });
-    const wallet = new Wallet(agent.privateKey);
-    const client = new ExchangeClient({ transport, wallet });
-    const data = await client.modify({ oid: spec.orderId, order });
-    const st = data && typeof data === "object" && "status" in data ? (data as { status: string }).status : "";
-    if (st === "ok") return { ok: true };
-    return { ok: false, error: "Exchange did not return status ok." };
-  } catch (e: unknown) {
-    if (isApiRequestError(e)) return { ok: false, error: e.message };
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: msg };
-  }
+  const action = {
+    type: "modify",
+    oid: spec.orderId,
+    order: buildTpslModifyOrderWire(spec, assetIndex, szDecimals),
+  };
+  return postAgentL1Action(userWalletAddress, action);
 }
 
 /**
@@ -1937,11 +1956,6 @@ export async function batchSyncOrdersToExchange(
     return syncOrderToExchange(userWalletAddress, specs[0]);
   }
 
-  const agent = getStoredAgent(userWalletAddress);
-  if (!agent) {
-    return { ok: false, error: "Trading session not ready. Approve the trading key first." };
-  }
-
   const coin0 = specs[0].coin;
   if (!specs.every((s) => s.coin === coin0)) {
     return { ok: false, error: "batchModify requires all orders on the same coin." };
@@ -1953,22 +1967,12 @@ export async function batchSyncOrdersToExchange(
   }
 
   const szDecimals = getAssetMeta(coin0).szDecimals;
-  const modifies = specs.map((spec) => ({
-    oid: spec.orderId,
-    order: buildTpslModifyOrderWire(spec, assetIndex, szDecimals),
-  }));
-
-  try {
-    const transport = new HttpTransport({ isTestnet: false });
-    const wallet = new Wallet(agent.privateKey);
-    const client = new ExchangeClient({ transport, wallet });
-    const data = await client.batchModify({ modifies });
-    const st = data && typeof data === "object" && "status" in data ? (data as { status: string }).status : "";
-    if (st === "ok") return { ok: true };
-    return { ok: false, error: "Exchange did not return status ok." };
-  } catch (e: unknown) {
-    if (isApiRequestError(e)) return { ok: false, error: e.message };
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: msg };
-  }
+  const action = {
+    type: "batchModify",
+    modifies: specs.map((spec) => ({
+      oid: spec.orderId,
+      order: buildTpslModifyOrderWire(spec, assetIndex, szDecimals),
+    })),
+  };
+  return postAgentL1Action(userWalletAddress, action);
 }

@@ -10,8 +10,8 @@
  * inside the full MTF set (`FAST_TRACK_SCAN_TIMEFRAMES` + `SLOW_SCAN_TIMEFRAMES`).
  *
  * Pattern **library** (flags, wedges, triangles, doubles, H&S, Apex pole+flag, strict volume flags) runs in
- * `universal-scanner.ts` / `MultiPatternEngine.ts` / `sma-detection.ts` — **geometry-first**.
- * **Bearish patterns are not hidden in bullish SMMA regimes** (and vice versa); SMMA is context on educational cards only.
+ * `universal-scanner.ts` / `MultiPatternEngine.ts` / `sma-detection.ts`. Geometry is still detected;
+ * Crypto Lifer 21/200 (`shared/crypto-lifer.ts`) sets whether a setup is tradeable.
  *
  * Deep TF candle pulls re-exported from `scanner-controller.ts` (`patternScanCandleLimitForInterval`, `PATTERN_SCAN_MIN_BARS`).
  */
