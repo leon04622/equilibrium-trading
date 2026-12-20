@@ -50,6 +50,39 @@ describe("overlay ranking vs Crypto Lifer", () => {
     expect(picked?.patternName.toLowerCase()).not.toContain("bull flag");
   });
 
+  it("never stacks a second overlay pattern on the same timeframe", () => {
+    const picked = selectBestSignal(
+      [
+        sig({
+          timeframe: "1h",
+          patternName: "Falling Wedge (Bullish)",
+          patternStatus: "developed",
+          tradeable: true,
+          counterTrend: false,
+        }),
+        sig({
+          timeframe: "1h",
+          patternName: "Bear Flag (Counter-Trend)",
+          patternStatus: "forming",
+          bias: "bearish",
+          tradeable: false,
+          counterTrend: true,
+        }),
+        sig({
+          timeframe: "15m",
+          patternName: "Bull Flag",
+          tradeable: true,
+          counterTrend: false,
+        }),
+      ],
+      "BTC",
+      "1h",
+    );
+    expect(picked?.patternName).toBe("Falling Wedge (Bullish)");
+    expect(picked?.timeframe).toBe("1h");
+    expect(picked?.patternName.toLowerCase()).not.toContain("bear flag");
+  });
+
   it("still prefers a tradeable bull flag over an ineligible wedge", () => {
     const picked = selectBestSignal(
       [

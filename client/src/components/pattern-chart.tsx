@@ -564,7 +564,7 @@ function PatternChartComponent({
     };
   }, [candles, parsePrice]);
 
-  // Feature Crypto Lifer-eligible setups; pullbacks stay as context, lost-200 longs are hidden.
+  // One featured pattern for this coin × timeframe only — never stack a second overlay.
   useEffect(() => {
     const currentSignal = selectBestSignal(signals, coin, interval);
     setActiveSignal(currentSignal ?? null);

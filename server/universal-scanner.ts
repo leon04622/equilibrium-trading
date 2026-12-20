@@ -29,6 +29,7 @@ import {
 import { type ApexGeometricResult } from "./ApexDetectionEngine";
 import { gatherMultiPatternCandidates } from "./MultiPatternEngine";
 import { cryptoLiferAllowsPattern, describeCryptoLiferContext } from "@shared/crypto-lifer";
+import { selectBestSignal } from "@shared/pattern-signal-rank";
 import { findPivotHighsLows } from "./pattern-shoulders";
 
 export { findPivotHighsLows, detectHeadAndShoulders, detectInverseHeadAndShoulders } from "./pattern-shoulders";
@@ -439,7 +440,7 @@ export async function analyzeEducationalUniversal(
     ];
   }
 
-  return rows.map((row, i) =>
+  const built = rows.map((row, i) =>
     buildEducationalSignalFromCandidate(
       coin,
       timeframe,
@@ -451,6 +452,9 @@ export async function analyzeEducationalUniversal(
       i,
     ),
   );
+  // One overlay pattern per coin × timeframe — never stack a wedge and a flag on the same chart.
+  const featured = selectBestSignal(built, coin, timeframe);
+  return featured ? [featured] : [];
 }
 
 type CoinScanDiagnostics = {
