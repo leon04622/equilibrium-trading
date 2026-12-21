@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Equilibrium platform walkthroughs</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b1220;
+        --panel: #121a2b;
+        --line: #243049;
+        --text: #e8eef6;
+        --muted: #9aa8bd;
+        --accent: #3d9cf0;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      header {
+        padding: 20px 24px 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      h1 { margin: 0 0 6px; font-size: 1.35rem; }
+      p { margin: 0; color: var(--muted); max-width: 52rem; line-height: 1.45; }
+      main {
+        display: grid;
+        grid-template-columns: minmax(220px, 280px) 1fr;
+        min-height: calc(100dvh - 88px);
+      }
+      nav {
+        border-right: 1px solid var(--line);
+        padding: 12px;
+        overflow: auto;
+      }
+      button.item {
+        display: block;
+        width: 100%;
+        text-align: left;
+        background: transparent;
+        color: var(--text);
+        border: 0;
+        border-radius: 10px;
+        padding: 10px 12px;
+        margin-bottom: 4px;
+        cursor: pointer;
+        font: inherit;
+      }
+      button.item:hover, button.item[aria-current="true"] {
+        background: var(--panel);
+      }
+      button.item small {
+        display: block;
+        color: var(--muted);
+        font-size: 0.75rem;
+      }
+      section { padding: 16px 20px 32px; }
+      video {
+        width: 100%;
+        max-height: 70dvh;
+        background: #000;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+      }
+      h2 { margin: 0 0 10px; font-size: 1.1rem; }
+      @media (max-width: 800px) {
+        main { grid-template-columns: 1fr; }
+        nav { border-right: 0; border-bottom: 1px solid var(--line); max-height: 36dvh; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Equilibrium platform walkthroughs</h1>
+      <p>
+        Each clip shows a page of the live workspace with a spoken walkthrough.
+        Start with the full tour, or pick a page. Turn sound on.
+      </p>
+    </header>
+    <main>
+      <nav id="list" aria-label="Walkthrough list"></nav>
+      <section>
+        <h2 id="title">Full platform tour</h2>
+        <video id="player" controls playsinline preload="metadata"></video>
+      </section>
+    </main>
+    <script>
+      const clips = [
+        { id: "full", title: "Full platform tour", file: "equilibrium_full_platform_tour.mp4", note: "About 8 minutes, every page in order" },
+        { id: "00_welcome", title: "Welcome", file: "00_welcome.mp4", note: "Sidebar and how the workspace is laid out" },
+        { id: "01_dashboard", title: "Dashboard", file: "01_dashboard.mp4", note: "Home screen and shortcuts" },
+        { id: "02_trading", title: "Trading", file: "02_trading.mp4", note: "Live chart and order ticket" },
+        { id: "03_patterns", title: "Pattern Library", file: "03_patterns.mp4", note: "Setup language and invalidation" },
+        { id: "04_candles", title: "Candlesticks", file: "04_candles.mp4", note: "Candle behaviour" },
+        { id: "05_courses", title: "Courses", file: "05_courses.mp4", note: "SMA method and pattern modules" },
+        { id: "06_videos", title: "Videos / vault", file: "06_videos.mp4", note: "Pro educational vault" },
+        { id: "07_signals", title: "AI Signals", file: "07_signals.mp4", note: "Scanner with context" },
+        { id: "08_liquidity", title: "Liquidity read", file: "08_liquidity.mp4", note: "Squeeze reading" },
+        { id: "09_heatmap", title: "Heatmap", file: "09_heatmap.mp4", note: "Bookmap-style order book heat" },
+        { id: "10_journal", title: "Journal", file: "10_journal.mp4", note: "Review decisions" },
+        { id: "11_funding", title: "Funding", file: "11_funding.mp4", note: "Deposit and withdraw" },
+        { id: "12_portfolio", title: "Portfolio", file: "12_portfolio.mp4", note: "Balances and exposure" },
+        { id: "13_deposit_guide", title: "Deposit guide", file: "13_deposit_guide.mp4", note: "USDC on Arbitrum" },
+        { id: "14_docs", title: "Docs", file: "14_docs.mp4", note: "Written reference" },
+        { id: "15_pricing", title: "Subscription", file: "15_pricing.mp4", note: "Membership tiers" },
+        { id: "16_settings", title: "Settings", file: "16_settings.mp4", note: "Workspace preferences" },
+        { id: "17_trading_account", title: "Trading Account", file: "17_trading_account.mp4", note: "Wallet and Hyperliquid account" },
+      ];
+      const list = document.getElementById("list");
+      const player = document.getElementById("player");
+      const title = document.getElementById("title");
+      function srcFor(file) {
+        return "/__cursor/assets/" + file;
+      }
+      function play(clip) {
+        title.textContent = clip.title;
+        player.src = srcFor(clip.file);
+        player.play().catch(() => {});
+        for (const b of list.querySelectorAll("button")) {
+          b.setAttribute("aria-current", b.dataset.id === clip.id ? "true" : "false");
+        }
+        history.replaceState(null, "", "#" + clip.id);
+      }
+      for (const clip of clips) {
+        const b = document.createElement("button");
+        b.className = "item";
+        b.dataset.id = clip.id;
+        b.innerHTML = clip.title + "<small>" + clip.note + "</small>";
+        b.addEventListener("click", () => play(clip));
+        list.appendChild(b);
+      }
+      const wanted = (location.hash || "#full").slice(1);
+      play(clips.find((c) => c.id === wanted) || clips[0]);
+    </script>
+  </body>
+</html>
